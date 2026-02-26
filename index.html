@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Attendance Tracking System</title>
+
+    <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/axios/dist/axios.min.js"></script>
+    <script src="https://cdn.sheetjs.com/xlsx-latest/package/dist/xlsx.full.min.js"></script>
+    
+    <link href="https://cdn.jsdelivr.net/npm/remixicon@3.5.0/fonts/remixicon.css" rel="stylesheet">
+    <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+
+<div id="MainContainer">
+
+    <div class="card login-card" v-if="container === 'login'">
+        <h2>Portal Login</h2>
+        <p class="subtitle">Please enter your admin or employee credentials</p>
+
+        <form @submit.prevent="loginUser">
+            <div class="input-group">
+                <label>Email Address</label>
+                <input type="email" v-model="email" placeholder="admin@company.com" required>
+            </div>
+            <div class="input-group">
+                <label>Password</label>
+                <input type="password" v-model="password" placeholder="••••••••" required>
+            </div>
+            <button type="submit" class="btn-login" :disabled="loading">
+                <span v-if="!loading">Login to Dashboard</span>
+                <span v-else class="loader"></span>
+            </button>
+        </form>
+
+        <p class="error-text" v-if="errorMessage">{{ errorMessage }}</p>
+        <p class="toggle-auth" style="margin-top: 2rem;">
+            Don't have an account? <a href="#" @click.prevent="container = 'register'">Create Account</a>
+        </p>
+    </div>
+
+    <div class="card register-card" v-else-if="container === 'register'">
+        <h2>Create Account</h2>
+        <p class="subtitle">Join the team and start tracking</p>
+
+        <form @submit.prevent="registerUser">
+            <div class="input-group">
+                <label>Full Name</label>
+                <input type="text" v-model="fullName" placeholder="John Doe" required>
+            </div>
+            <div class="input-group">
+                <label>Email Address</label>
+                <input type="email" v-model="email" placeholder="email@example.com" required>
+            </div>
+            <div class="input-group">
+                <label>Password</label>
+                <input type="password" v-model="password" placeholder="Minimum 6 characters" required>
+            </div>
+            <button type="submit" class="btn-login" :disabled="loading">Register Now</button>
+        </form>
+        
+        <p class="error-text" v-if="errorMessage">{{ errorMessage }}</p>
+        <p class="status-success" v-if="statusMessage">{{ statusMessage }}</p>
+    
+        <p class="toggle-auth" style="margin-top: 2rem;">
+            Already have an account? <a href="#" @click.prevent="container = 'login'">Sign In</a>
+        </p>
+    </div>
+
+    <div class="card dashboard-card" v-else>
+        
+        <div class="profile-header-new">
+            <div class="profile-main">
+                <div class="profile-photo-container">
+                    <img v-if="userPhoto" :src="'uploads/' + userPhoto" class="user-avatar" alt="Profile">
+                    <div v-else class="avatar-placeholder"><i class="ri-user-3-line"></i></div>
+                </div>
+                <div class="user-info">
+                    <div class="name-row">
+                        <h3>{{ fullName }}</h3>
+                        <span class="role-badge" :class="role">{{ role === 'admin' ? 'Admin' : 'Employee' }}</span>
+                    </div>
+                    <p class="contact-text" v-if="contactNo">
+                        <i class="ri-phone-line"></i> Contact No: <strong>{{ contactNo }}</strong>
+                    </p>
+                    <p class="email-text"><i class="ri-mail-line"></i> {{ email }}</p>
+                </div>
+            </div>
+            
+            <div class="header-actions">
+                <button class="btn-action-minimal" @click="openEditProfile" title="Edit Profile">
+                    <i class="ri-edit-box-line"></i>
+                </button>
+                <button class="btn-logout-minimal" @click="logoutApp" title="Logout">
+                    <i class="ri-logout-box-r-line"></i>
+                </button>
+            </div>
+        </div>
+
+        <hr class="divider">
+
+        <div class="nav-tabs" v-if="role === 'worker'">
+            <button :class="['tab-btn', { active: currentTab === 'track' }]" @click="currentTab = 'track'">
+                <i class="ri-map-pin-user-line"></i> Track
+            </button>
+            <button :class="['tab-btn', { active: currentTab === 'history' }]" @click="currentTab = 'history'">
+                <i class="ri-history-line"></i> Activity
+            </button>
+        </div>
+
+        <div class="nav-tabs" v-if="role === 'admin'">
+            <button :class="['tab-btn', { active: adminTab === 'location' }]" @click="switchAdminTab('location')">
+                <i class="ri-map-pin-line"></i> Work Location
+            </button>
+            <button :class="['tab-btn', { active: adminTab === 'logs' }]" @click="switchAdminTab('logs')">
+                <i class="ri-history-line"></i> User History
+            </button>
+        </div>
+
+        <div v-if="statusMessage" 
+             :class="['status-notification', statusMessage.includes('Denied') || statusMessage.includes('far') ? 'status-error' : 'status-success']">
+            {{ statusMessage }}
+        </div>
+
+        <div v-show="(role === 'worker' && currentTab === 'track') || (role === 'admin' && adminTab === 'location')">
+            <div class="stats-row" v-if="role === 'worker'" style="display: flex; gap: 10px; margin-bottom: 20px;">
+            <div class="badge badge-in" style="background: rgba(16,185,129,0.1); color: #10b981; padding: 5px 10px; border-radius: 8px;">Check-ins: {{ signInCount }}</div>
+            <div class="badge badge-out" style="background: rgba(99,102,241,0.1); color: #6366f1; padding: 5px 10px; border-radius: 8px;">Check-outs: {{ signOutCount }}</div>
+
+            </div>
+
+            <div class="map-wrapper">
+                <div id="mapContainer" style="height: 100%; width: 100%;" v-show="!loading"></div>
+                <div v-if="loading" class="map-loading-overlay">
+                    <div class="loader"></div> <span style="margin-left: 10px">Fetching Location...</span>
+                </div>
+            </div>
+
+            <div class="attendance-actions">
+                <button v-if="role === 'admin'" class="btn-admin" :disabled="isSettingPin || loading || !latitude" @click="setPinnedLocation">
+                    <span v-if="!isSettingPin"><i class="ri-pushpin-line"></i> Set Work Location Pin</span>
+                    <span v-else>Updating Database...</span>
+                </button>
+
+                <template v-if="role === 'worker'">
+                    <button class="btn-action-in" :disabled="loading" @click="markSignIn"><i class="ri-login-circle-line"></i> Time In</button>
+                    <button class="btn-action-out" :disabled="loading" @click="markSignOut"><i class="ri-logout-circle-line"></i> Time Out</button>
+                </template>
+            </div>
+        
+            <div class="geofence-warning" v-if="role === 'worker'" style="color: #fca5a5; margin-top: 10px; text-align: center;">
+                <i class="ri-radar-line"></i> Geofence active: {{ geofenceRadius }}m radius
+            </div>
+        </div>
+
+        <div class="history-section" v-if="(role === 'worker' && currentTab === 'history') || (role === 'admin' && adminTab === 'logs')">
+            <div class="admin-controls" v-if="role === 'admin'">
+                <div class="input-group" style="flex: 1; margin-bottom: 0;">
+                    <input type="text" v-model="searchQuery" placeholder="Search by name or date..." style="background: rgba(0,0,0,0.2); width: 100%;">
+                </div>
+                <button class="btn-excel" @click="downloadHistoryExcel" title="Download Excel">
+                    <i class="ri-file-excel-2-line"></i> Export
+                </button>
+            </div>
+            
+            <h4 v-if="role === 'worker'" style="margin-bottom: 15px;">Recent Activity</h4>
+
+            <div style="overflow-x: auto;"> 
+                <table class="history-table">
+                    <thead>
+                        <tr>
+                            <th v-if="role === 'admin'">Employee</th>
+                            <th>Date</th>
+                            <th>Time In</th>
+                            <th>Time Out</th>
+                            <th>Status</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr v-for="entry in (role === 'admin' ? filteredHistory : attendanceHistory)" :key="entry.id">
+                            <td v-if="role === 'admin'"><strong style="color: #fff;">{{ entry.full_name }}</strong></td>
+                            <td style="color: #94a3b8;">{{ entry.log_date }}</td>
+                            <td>{{ entry.time_in || '--:--' }}</td>
+                            <td>{{ entry.time_out || '--:--' }}</td>
+                            <td><span :class="['status-pill', entry.status ? entry.status.toLowerCase() : '']">{{ entry.status }}</span></td>
+                        </tr>
+                        <tr v-if="(role === 'admin' ? filteredHistory : attendanceHistory).length === 0">
+                            <td colspan="5" style="text-align: center; color: #64748b; padding: 2rem;">No records found.</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <div class="gps-info" v-if="latitude && longitude" style="text-align: right; margin-top: 10px; font-size: 0.75rem; color: #64748b;">
+            GPS: {{ latitude.toFixed(4) }}, {{ longitude.toFixed(4) }}
+        </div>
+    </div>
+
+    <div class="modal-overlay" v-if="showEditModal">
+        <div class="card modal-card">
+            <div class="modal-header">
+                <h3>Edit Profile</h3>
+                <button class="btn-close" @click="showEditModal = false"><i class="ri-close-line"></i></button>
+            </div>
+            
+            <form @submit.prevent="saveProfile">
+                <div class="profile-upload-section">
+                    <img v-if="editForm.previewPhoto || userPhoto" :src="editForm.previewPhoto || 'uploads/' + userPhoto" class="user-avatar-large">
+                    <div v-else class="avatar-placeholder-large"><i class="ri-image-add-line"></i></div>
+                    
+                    <label class="btn-upload">
+                        <i class="ri-upload-2-line"></i> Upload Photo
+                        <input type="file" accept="image/*" @change="handlePhotoUpload" hidden>
+                    </label>
+                </div>
+
+                <div class="input-group">
+                    <label>Full Name</label>
+                    <input type="text" v-model="editForm.fullName" required>
+                </div>
+
+                <div class="input-group">
+                    <label>Contact Number</label>
+                    <input type="text" v-model="editForm.contactNo" placeholder="e.g. C-12345">
+                </div>
+
+                <button type="submit" class="btn-save" :disabled="loading">
+                    <span v-if="!loading">Save Changes</span>
+                    <span v-else class="loader"></span>
+                </button>
+            </form>
+        </div>
+    </div>
+
+</div>
+
+<script src="js/script.js?v"></script>
+</body>
+</html>
